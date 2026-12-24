@@ -1,0 +1,7 @@
+/build/
+/sml2mariadb
+*.o
+/tests/run_tests
+/packaging/*/out/
+/drafts/*.html
+*.dSYM/

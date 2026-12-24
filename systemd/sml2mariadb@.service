@@ -1,0 +1,26 @@
+# One instance for each meter: sml2mariadb@house.service reads /etc/sml2mariadb/house.conf
+[Unit]
+Description=sml2mariadb - SML meter %i to MariaDB
+Documentation=https://github.com/miesi/sml2mariadb
+After=network-online.target time-sync.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/sml2mariadb -c /etc/sml2mariadb/%i.conf
+Restart=always
+RestartSec=5
+User=sml2mariadb
+Group=sml2mariadb
+# access to the serial device
+SupplementaryGroups=dialout
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+# MariaDB option file for sml2mariadb. Install as /etc/sml2mariadb/my.cnf,
+# owner root, group sml2mariadb, mode 0640.
+[sml2mariadb]
+host = db.example.org
+port = 3306
+user = sml2mariadb
+password = CHANGE-ME
+database = volkszaehler
