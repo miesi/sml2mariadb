@@ -41,8 +41,11 @@ int carbon_line(const struct config *c, const struct sample *s, char *buf, size_
 {
 	char path[CARBON_LINE_MAX];
 
+	static const char *suffix[] = { "", "_min", "_max" };
+
 	carbon_path(c, s->ch, path, sizeof(path));
-	return snprintf(buf, len, "%s %.15g %lld\n", path, s->value, s->ts_ms / 1000);
+	return snprintf(buf, len, "%s%s %.15g %lld\n", path,
+		(s->kind >= 0 && s->kind <= 2) ? suffix[s->kind] : "", s->value, s->ts_ms / 1000);
 }
 
 static int fail(struct carbon *cb, const char *what, const char *msg, long long now_ms)

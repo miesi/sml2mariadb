@@ -11,6 +11,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "agg.h"
 #include "carbon.h"
 #include "config.h"
 #include "db.h"
@@ -37,6 +38,7 @@ struct state {
 	struct config cfg;
 	struct ring ring;          /* values for the database */
 	struct ring cring;         /* values for Carbon */
+	struct agg agg;            /* carbon_interval > 0: average, _min, _max */
 	int use_db;
 	int use_carbon;
 	unsigned long cdropped_logged;
@@ -109,6 +111,7 @@ static void on_frame(unsigned char *payload, size_t len, void *ctx)
 		s.channel_id = r[i].channel_id;
 		s.value = r[i].value;
 		s.ch = r[i].ch;
+		s.kind = AGG_AVG;
 		if (st->dry_run || log_verbose) {
 			char obis[OBIS_STR_MAX];
 
@@ -120,7 +123,9 @@ static void on_frame(unsigned char *payload, size_t len, void *ctx)
 		}
 		if (st->use_db && s.channel_id > 0)
 			ring_push(&st->ring, &s);
-		if (st->use_carbon)
+		if (st->use_carbon && st->cfg.carbon_interval > 0)
+			agg_add(&st->agg, &st->cring, s.ch, s.ts_ms, s.value);
+		else if (st->use_carbon)
 			ring_push(&st->cring, &s);
 	}
 	if (st->dry_run)
@@ -223,6 +228,7 @@ int main(int argc, char *argv[])
 
 	db_init(&db, &st.cfg);
 	carbon_init(&cb, &st.cfg);
+	agg_init(&st.agg, st.cfg.carbon_interval > 0 ? st.cfg.carbon_interval : 1);
 	frame_init(&st.parser);
 	log_msg(LOG_INFO, "sml2mariadb %s: device %s, %d channels%s%s%s%s%s",
 		SML2MARIADB_VERSION, st.cfg.device, st.cfg.n_channels,
@@ -330,6 +336,8 @@ int main(int argc, char *argv[])
 			log_dropped(&st);
 			if (st.use_db && db_flush(&db, &st.ring, now) > 0)
 				log_msg(LOG_DEBUG, "database: buffer written");
+			if (st.use_carbon && st.cfg.carbon_interval > 0)
+				agg_flush(&st.agg, &st.cring, now_realtime_ms());
 			if (st.use_carbon && carbon_flush(&cb, &st.cring, now) > 0)
 				log_msg(LOG_DEBUG, "carbon: buffer sent");
 			next_flush = now + (long long)st.cfg.flush_interval * 1000;
@@ -343,6 +351,9 @@ int main(int argc, char *argv[])
 
 		db.next_try_ms = 0;
 		cb.next_try_ms = 0;
+		/* at the stop: send all buckets that are not empty */
+		if (st.use_carbon && st.cfg.carbon_interval > 0)
+			agg_flush(&st.agg, &st.cring, 9223372036854775807LL - 3600000LL);
 		log_dropped(&st);
 		while (st.use_db && st.ring.len > 0 && now_monotonic_ms() < end) {
 			if (db_flush(&db, &st.ring, now_monotonic_ms()) < 0)

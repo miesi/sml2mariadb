@@ -11,6 +11,7 @@
 #include "../src/decode.h"
 #include "../src/timecheck.h"
 #include "../src/carbon.h"
+#include "../src/agg.h"
 #include <signal.h>
 #include <unistd.h>
 #include <sys/socket.h>
@@ -370,7 +371,7 @@ static void test_decode(void)
 static void test_ring(void)
 {
 	struct ring r;
-	struct sample s = { 0, 1, 0.0, 0 };
+	struct sample s = { 0, 1, 0.0, 0, 0 };
 	int i;
 
 	CHECK_INT(ring_init(&r, 3), 0);
@@ -471,7 +472,7 @@ static void test_carbon_path(void)
 {
 	struct config c;
 	char buf[256];
-	struct sample s = { 1798156800123LL, 5, 664.9, 0 };
+	struct sample s = { 1798156800123LL, 5, 664.9, 0, 0 };
 
 	carbon_cfg(&c);
 	carbon_path(&c, 0, buf, sizeof(buf));
@@ -512,7 +513,7 @@ static void test_carbon_send(void)
 	struct config c;
 	struct carbon cb;
 	struct ring r;
-	struct sample s = { 1798156800000LL, 5, 664.9, 0 };
+	struct sample s = { 1798156800000LL, 5, 664.9, 0, 0 };
 	char got[4096];
 	int lfd, port, p[2], i;
 	ssize_t n, total = 0;
@@ -570,6 +571,76 @@ static void test_carbon_send(void)
 	ring_free(&r);
 }
 
+/* --- interval: average, minimum, maximum (tests 18, 19, 20) ------- */
+
+#define T0 1798156800000LL   /* 2026-12-25 00:00:00 UTC, a multiple of 10 s */
+
+static void test_agg(void)
+{
+	struct agg a;
+	struct ring r;
+	const struct sample *s;
+
+	ring_init(&r, 100);
+	agg_init(&a, 10);
+
+	/* test 18 */
+	agg_add(&a, &r, 0, T0 + 1000, 1.0);
+	agg_add(&a, &r, 0, T0 + 5000, 3.0);
+	agg_add(&a, &r, 1, T0 + 6000, 100.0);
+	agg_add(&a, &r, 0, T0 + 9999, 2.0);
+	CHECK_INT(r.len, 0);
+	agg_add(&a, &r, 0, T0 + 10000, 7.0);
+	CHECK_INT(r.len, 3);
+	s = ring_at(&r, 0);
+	CHECK(s->ch == 0 && s->kind == AGG_AVG && s->ts_ms == T0);
+	CHECK_DBL(s->value, 2.0);
+	s = ring_at(&r, 1);
+	CHECK(s->kind == AGG_MIN && s->ts_ms == T0);
+	CHECK_DBL(s->value, 1.0);
+	s = ring_at(&r, 2);
+	CHECK(s->kind == AGG_MAX && s->ts_ms == T0);
+	CHECK_DBL(s->value, 3.0);
+	ring_pop(&r, 3);
+
+	/* test 19: channel 1 bucket T0, channel 0 bucket T0+10s */
+	agg_flush(&a, &r, T0 + 9999);
+	CHECK_INT(r.len, 0);
+	agg_flush(&a, &r, T0 + 10000);
+	CHECK_INT(r.len, 3);
+	s = ring_at(&r, 0);
+	CHECK(s->ch == 1 && s->ts_ms == T0);
+	CHECK_DBL(s->value, 100.0);
+	ring_pop(&r, 3);
+	agg_flush(&a, &r, T0 + 20000);
+	CHECK_INT(r.len, 3);
+	s = ring_at(&r, 0);
+	CHECK(s->ch == 0 && s->ts_ms == T0 + 10000);
+	CHECK_DBL(s->value, 7.0);
+	ring_pop(&r, 3);
+	/* the buckets are empty now */
+	agg_flush(&a, &r, T0 + 999999);
+	CHECK_INT(r.len, 0);
+	ring_free(&r);
+}
+
+static void test_carbon_suffix(void)
+{
+	struct config c;
+	char buf[256], err[256];
+	struct sample s = { T0, 5, 1.5, 0, AGG_MIN };
+
+	carbon_cfg(&c);
+	carbon_line(&c, &s, buf, sizeof(buf));
+	CHECK_STR(buf, "home.meter.house.power_w_min 1.5 1798156800\n");
+	s.kind = AGG_MAX;
+	carbon_line(&c, &s, buf, sizeof(buf));
+	CHECK_STR(buf, "home.meter.house.power_w_max 1.5 1798156800\n");
+	CHECK_INT(parse("device=/dev/x\ncarbon_host=h\ncarbon_prefix=a\ncarbon_interval=10\n", &c, 1, err), 0);
+	CHECK_INT(c.carbon_interval, 10);
+	expect_error("device=/dev/x\ncarbon_host=h\ncarbon_prefix=a\ncarbon_interval=3601\n", 1, "line 4");
+}
+
 int main(void)
 {
 	test_config_ok();
@@ -584,6 +655,8 @@ int main(void)
 	test_config_carbon();
 	test_carbon_path();
 	test_carbon_send();
+	test_agg();
+	test_carbon_suffix();
 	printf("%d checks, %d failed\n", t_run, t_fail);
 	return t_fail ? 1 : 0;
 }

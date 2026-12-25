@@ -211,6 +211,7 @@ The program can also send each value to a Carbon receiver (for example go-carbon
 | `carbon_port` | `2003` | TCP port |
 | `carbon_prefix` | (mandatory with `carbon_host`) | first part of the metric path, for example `home.meter.house` |
 | `carbon_names` | `name` | `name`: use the name of the channel. `obis`: use the OBIS identifier |
+| `carbon_interval` | `0` | `0`: send each value. 1-3600: send average, minimum and maximum for each interval of this number of seconds |
 
 The `channel` line gets an optional third field, the name:
 
@@ -233,6 +234,28 @@ The `channel_id` `-` means: do not write this value to the database.
 | `name` | `power_w` | `home.meter.house.power_w` |
 | `name` | (no name) | `home.meter.house.obis_1_0_16_7_0` |
 | `obis` | (all) | `home.meter.house.obis_1_0_16_7_0` |
+
+### Interval (minimum and maximum)
+
+A whisper file has only one aggregation method. Thus the minimum and the maximum need their own metrics.
+With `carbon_interval = N`, the program does these steps for each channel:
+
+1. It puts each value into the bucket of N seconds that contains its time stamp.
+   The buckets start at multiples of N seconds since 1970-01-01 00:00 UTC.
+2. When a value of a later bucket comes, or when the flush time is at or after the end of the bucket,
+   the program sends 3 lines for the bucket. The time stamp is the start of the bucket:
+
+| Path | Value |
+|---|---|
+| `<path>` | average of the values in the bucket |
+| `<path>_min` | minimum |
+| `<path>_max` | maximum |
+
+3. At the stop, the program sends all buckets that are not empty.
+
+The suffixes agree with the usual storage-aggregation rules of go-carbon (`_min$` = min, `_max$` = max).
+The first retention of the storage schema must be N seconds, for example
+`retentions = 10s:14d,1m:180d,5m:2y,1h:10y` for `carbon_interval = 10`.
 
 ### Send
 
@@ -266,6 +289,11 @@ The `channel_id` `-` means: do not write this value to the database.
 15. Carbon path: `name` mode with and without a name, and `obis` mode, give the paths in the table above.
 16. Carbon send: a local TCP server receives the correct lines. The buffer is empty after the send.
 17. Carbon send: no server on the port gives an error. The values stay in the buffer.
+18. Interval: 3 values in one bucket and one value in the next bucket give average, minimum and maximum
+    of the first bucket with the start of the bucket as time stamp. Two channels do not mix.
+19. Interval: a flush before the end of the bucket sends nothing. A flush at the end sends the bucket.
+    An empty bucket sends nothing.
+20. Carbon line: the suffixes `_min` and `_max`. `carbon_interval` out of range gives an error.
 
 ### Integration test (`make check-db`, with database)
 

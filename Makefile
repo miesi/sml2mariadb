@@ -59,7 +59,7 @@ MARIADB_LIBS   ?= $(shell $(PKG_CONFIG) --libs libmariadb 2>/dev/null || mariadb
 ALL_CFLAGS = $(BASE_CFLAGS) $(CFLAGS) $(SML_CFLAGS) $(MARIADB_CFLAGS)
 LIBS       = $(SML_LIBS) $(MARIADB_LIBS) -lm
 
-CORE_OBJS = src/obis.o src/config.o src/frame.o src/ring.o src/decode.o src/carbon.o src/log.o
+CORE_OBJS = src/obis.o src/config.o src/frame.o src/ring.o src/decode.o src/carbon.o src/agg.o src/log.o
 OBJS      = $(CORE_OBJS) src/db.o src/serial.o src/main.o
 
 .PHONY: all check check-db install clean distclean pkg rpm deb tcz dist

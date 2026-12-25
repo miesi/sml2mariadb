@@ -89,6 +89,26 @@ is the name in the metric path:
 With `carbon_names = obis`, the path is `<prefix>.obis_1_0_16_7_0`.
 Without `defaults_file`, sml2mariadb sends to Carbon only.
 
+A whisper file keeps only one aggregation method. With `carbon_interval = 10`, sml2mariadb
+sends the average (`power_w`), the minimum (`power_w_min`) and the maximum (`power_w_max`)
+for each 10 seconds. Use a storage schema with 10 seconds as the first retention and the
+usual aggregation rules for `_min$` and `_max$`:
+
+    # storage-schemas.conf
+    [home_meter]
+    pattern = ^home\.meter\.
+    retentions = 10s:14d,1m:180d,5m:2y,1h:10y
+
+    # storage-aggregation.conf
+    [min]
+    pattern = _min$
+    xFilesFactor = 0
+    aggregationMethod = min
+    [max]
+    pattern = _max$
+    xFilesFactor = 0
+    aggregationMethod = max
+
 ## Find the channel_id
 
 The `channel_id` is the `id` of the channel in the volkszaehler table `entities`.

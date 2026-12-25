@@ -209,6 +209,11 @@ int config_read(FILE *f, struct config *c, int need_output, char *err, size_t er
 			if (!valid_chars(val, ".-") ||
 			    copy_str(c->carbon_prefix, sizeof(c->carbon_prefix), val))
 				why = "bad carbon_prefix, use A-Z a-z 0-9 _ . -";
+		} else if (strcmp(key, "carbon_interval") == 0) {
+			if (parse_long(val, 0, 3600, &v))
+				why = "carbon_interval must be 0-3600";
+			else
+				c->carbon_interval = (int)v;
 		} else if (strcmp(key, "carbon_names") == 0) {
 			if (strcmp(val, "name") == 0)
 				c->carbon_names = 1;

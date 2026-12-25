@@ -8,6 +8,7 @@ struct sample {
 	int channel_id;
 	double value;
 	int ch;        /* index in config.channels (Carbon path) */
+	int kind;      /* Carbon suffix: 0 none (average), 1 _min, 2 _max */
 };
 
 struct ring {

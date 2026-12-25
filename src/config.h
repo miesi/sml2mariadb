@@ -32,6 +32,7 @@ struct config {
 	int carbon_port;
 	char carbon_prefix[CARBON_PREFIX_MAX];
 	int carbon_names;      /* 1: name, 0: obis */
+	int carbon_interval;   /* 0: each value, N: average, _min, _max for N seconds */
 };
 
 /* Set all defaults. */
