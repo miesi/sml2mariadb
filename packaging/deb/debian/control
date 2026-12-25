@@ -1,0 +1,18 @@
+Source: sml2mariadb
+Section: utils
+Priority: optional
+Maintainer: Thomas Mieslinger <thomas@mieslinger.de>
+Build-Depends: debhelper-compat (= 13), libmariadb-dev, pkgconf | pkg-config
+Standards-Version: 4.6.2
+Homepage: https://github.com/miesi/sml2mariadb
+Rules-Requires-Root: no
+
+Package: sml2mariadb
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, adduser
+Description: read SML telegrams from an IR head and write the values into MariaDB
+ sml2mariadb reads SML telegrams from an electricity meter with an optical
+ (IR) head on a serial device. It writes the values directly into a MariaDB
+ table with the volkszaehler schema. One systemd instance reads one meter.
+ .
+ libsml is compiled in (static).

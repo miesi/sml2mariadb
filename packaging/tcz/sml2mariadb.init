@@ -1,0 +1,42 @@
+#!/bin/sh
+# /usr/local/etc/init.d/sml2mariadb start|stop|restart|status
+# Starts one sml2mariadb-run for each /usr/local/etc/sml2mariadb/*.conf.
+# Add this line to /opt/bootlocal.sh: /usr/local/etc/init.d/sml2mariadb start
+DIR=/usr/local/etc/sml2mariadb
+RUN=/var/run
+
+start() {
+	# syslog ring buffer in RAM (256 KB), read it with "logread"
+	pidof syslogd >/dev/null || syslogd -C256
+	for conf in "$DIR"/*.conf; do
+		[ -f "$conf" ] || continue
+		name=$(basename "$conf" .conf)
+		pidfile=$RUN/sml2mariadb-$name.pid
+		if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then
+			echo "sml2mariadb $name runs"
+			continue
+		fi
+		/usr/local/sbin/sml2mariadb-run "$name" </dev/null >/dev/null 2>&1 &
+		echo $! > "$pidfile"
+		echo "sml2mariadb $name started"
+	done
+}
+
+stop() {
+	for pidfile in "$RUN"/sml2mariadb-*.pid; do
+		[ -f "$pidfile" ] || continue
+		kill "$(cat "$pidfile")" 2>/dev/null
+		: > "$pidfile"
+	done
+	# SIGTERM: sml2mariadb writes its buffer to the database, then stops.
+	killall -TERM sml2mariadb 2>/dev/null
+	return 0
+}
+
+case "$1" in
+start) start ;;
+stop) stop ;;
+restart) stop; sleep 2; start ;;
+status) ps | grep '[s]ml2mariadb' ;;
+*) echo "usage: $0 start|stop|restart|status"; exit 2 ;;
+esac

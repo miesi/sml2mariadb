@@ -1,9 +1,18 @@
 # Packages
 
-Status: subsequent work. `make rpm`, `make deb` and `make tcz` are not complete.
+| Directory | Command | Packages | Target | Status |
+|---|---|---|---|---|
+| `rpm/` | `make rpm` | libsml, libsml-devel, libsml-utils, sml2mariadb | Enterprise Linux 8 and 9 | tested on OL 8.10 and OL 9.8 |
+| `deb/` | `make deb` | sml2mariadb | Debian 12 and 13 | see the test logs |
+| `tcz/` | `make tcz` | sml2mariadb.tcz | piCore 17 (armhf) | not tested |
 
-| Directory | Package | Target |
-|---|---|---|
-| `rpm/` | `libsml.spec`, `sml2mariadb.spec` | Enterprise Linux 8 and 9 |
-| `deb/` | `debian/` for sml2mariadb (libsml has its own `debian/` upstream) | Debian 12 and 13 |
-| `tcz/` | TCZ extension with a static libsml | piCore 17 (armhf) |
+`make pkg` finds the target from `/etc/os-release`.
+
+The sml2mariadb RPM and DEB have libsml compiled in (static). Thus they need no libsml package.
+For RPM, `rpmbuild --without bundled_libsml` uses the libsml RPM of `rpm/libsml.spec`.
+For Debian, upstream libsml has its own `debian/` directory and release `.deb` files.
+
+## Test in a VM
+
+`tools/vm.sh` starts cloud images with qemu-kvm (no libvirt, no root).
+`tools/vm-pkg-test.sh debian12 debian13 el9` builds and installs the packages in the VMs.

@@ -1,0 +1,10 @@
+#!/bin/sh
+# sml2mariadb-run NAME - start sml2mariadb for one meter again and again (piCore has
+# no systemd). The log goes to syslog with the tag sml2mariadb-NAME ("logread").
+NAME=$1
+CONF=/usr/local/etc/sml2mariadb/$NAME.conf
+[ -f "$CONF" ] || { echo "no file $CONF" >&2; exit 2; }
+while :; do
+	/usr/local/sbin/sml2mariadb -c "$CONF" 2>&1 | logger -t "sml2mariadb-$NAME"
+	sleep 5
+done

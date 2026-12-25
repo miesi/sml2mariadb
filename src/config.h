@@ -24,6 +24,7 @@ struct config {
 	int flush_interval;
 	int read_timeout;
 	long buffer_max;
+	int clock_check;       /* 1: ntp, 0: none */
 };
 
 /* Set all defaults. */

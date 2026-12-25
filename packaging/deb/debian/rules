@@ -1,0 +1,24 @@
+#!/usr/bin/make -f
+# libsml is compiled in (LIBSML=bundled): Debian 12 has only a libsml from 2018.
+# The libsml tarball is in build/ before the build starts, thus there is no download.
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+include /usr/share/dpkg/buildflags.mk
+
+MAKE_ARGS = LIBSML=bundled CFLAGS="$(CFLAGS) $(CPPFLAGS)" LDFLAGS="$(LDFLAGS)"
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(MAKE) $(MAKE_ARGS)
+
+override_dh_auto_test:
+	$(MAKE) $(MAKE_ARGS) check
+
+override_dh_auto_install:
+	$(MAKE) $(MAKE_ARGS) install DESTDIR=$(CURDIR)/debian/sml2mariadb \
+	  PREFIX=/usr UNITDIR=/usr/lib/systemd/system
+
+# "make distclean" removes build/ with the libsml tarball: use "make clean".
+override_dh_auto_clean:
+	$(MAKE) clean

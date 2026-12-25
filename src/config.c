@@ -13,6 +13,7 @@ void config_defaults(struct config *c)
 	c->flush_interval = 10;
 	c->read_timeout = 30;
 	c->buffer_max = 100000;
+	c->clock_check = 1;
 }
 
 static char *trim(char *s)
@@ -169,6 +170,13 @@ int config_read(FILE *f, struct config *c, int need_db, char *err, size_t errlen
 				why = "buffer_max must be 100-10000000";
 			else
 				c->buffer_max = v;
+		} else if (strcmp(key, "clock_check") == 0) {
+			if (strcmp(val, "ntp") == 0)
+				c->clock_check = 1;
+			else if (strcmp(val, "none") == 0)
+				c->clock_check = 0;
+			else
+				why = "use ntp or none";
 		} else {
 			why = "unknown key";
 		}

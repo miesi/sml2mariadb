@@ -25,7 +25,7 @@ The table, the consolidation (`energy_5m`) and the Grafana dashboard stay the sa
 | Step | Output | Status |
 |---|---|---|
 | 1 | MariaDB table `data` (volkszaehler schema) | this specification |
-| 2 | Carbon plaintext protocol (go-carbon) | subsequent work |
+| 2 | Carbon plaintext protocol (go-carbon) | design in this specification, not implemented |
 | 3 | HTTP `/metrics` for Prometheus | subsequent work |
 
 ### Targets
@@ -75,6 +75,7 @@ A line that starts with `#` is a comment. Empty lines are permitted.
 | `flush_interval` | `10` | seconds between two writes to the database (1-3600) |
 | `read_timeout` | `30` | seconds without a correct telegram. Then the program opens the device again (5-3600) |
 | `buffer_max` | `100000` | maximum number of values in RAM (100-10000000) |
+| `clock_check` | `ntp` | `ntp`: keep values only when the kernel clock is synchronized. `none`: no check (for a system where the NTP client does not set the kernel status) |
 
 The program stops with exit code 2 when the configuration has an error.
 The error message gives the line number.
@@ -139,7 +140,7 @@ The program does not change the sign. Example: the PV meter sends a negative 16.
 - With `-f`, the program reads the file very fast. Thus frame n gets the time stamp start + n milliseconds.
   The start is the value of `-t`, or the system time. The program does not examine the clock.
 - All values of one frame get the same time stamp.
-- If the system clock is not synchronized (`ntp_adjtime()` gives `TIME_ERROR`), then the program does not keep the values.
+- If `clock_check = ntp` and the system clock is not synchronized (`ntp_adjtime()` gives `TIME_ERROR`), then the program does not keep the values.
   It writes one `WARN` message when this starts and one `INFO` message when this stops.
 
 Reason: a Raspberry Pi has no real-time clock. After a power failure, the time is wrong until NTP is synchronized.
@@ -190,6 +191,39 @@ On SIGTERM or SIGINT, the program does a last flush (maximum 10 seconds) and sto
 
 `UPDATE` and `SELECT (value)` are necessary for `ON DUPLICATE KEY UPDATE value = VALUES(value)`.
 Without `SELECT (value)`, MariaDB refuses the prepared statement.
+
+## Step 2: Carbon (design, not implemented)
+
+The program can also send each value to a Carbon receiver (for example go-carbon) with the plaintext protocol.
+
+### Configuration
+
+| Key | Default | Meaning |
+|---|---|---|
+| `carbon_host` | (empty = off) | host name or IP address of the Carbon receiver |
+| `carbon_port` | `2003` | TCP port |
+| `carbon_prefix` | (mandatory with `carbon_host`) | first part of the metric path, for example `home.meter.house` |
+| `carbon_names` | `name` | `name`: use the name of the channel. `obis`: use the OBIS identifier |
+
+The `channel` line gets an optional third field, the name:
+
+    channel = 1-0:16.7.0 5 power_w
+
+Permitted characters in the name: `A-Z a-z 0-9 _`.
+
+### Metric path
+
+| `carbon_names` | Name in the `channel` line | Path |
+|---|---|---|
+| `name` | `power_w` | `home.meter.house.power_w` |
+| `name` | (no name) | `home.meter.house.obis_1_0_16_7_0` |
+| `obis` | (all) | `home.meter.house.obis_1_0_16_7_0` |
+
+### Send
+
+- One line for each value: `<path> <value> <time stamp in seconds>`.
+- The program sends from a second ring buffer, independent of the database. A failure of one output has no effect on the other output.
+- If the connection fails, then the program tries again with the same backoff as for the database.
 
 ## Tests
 

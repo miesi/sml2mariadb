@@ -1,0 +1,16 @@
+Title:          sml2mariadb.tcz
+Description:    Read SML telegrams from an IR head and write the values into MariaDB
+Version:        @VERSION@
+Author:         Thomas Mieslinger
+Original-site:  https://github.com/miesi/sml2mariadb
+Copying-policy: GPL-3.0-only
+Size:           @SIZE@
+Extension_by:   Thomas Mieslinger
+Tags:           SML smart meter volkszaehler OBIS MariaDB
+Comments:       One process for each meter, configuration in
+                /usr/local/etc/sml2mariadb/<name>.conf, start with
+                /usr/local/etc/init.d/sml2mariadb start.
+                libsml and the MariaDB client are compiled in (static).
+                Add usr/local/etc/sml2mariadb to /opt/.filetool.lst.
+Change-log:     ----
+Current:        @DATE@ First version

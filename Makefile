@@ -20,17 +20,13 @@ DOCDIR      ?= $(PREFIX)/share/doc/sml2mariadb
 
 PKG_CONFIG  ?= pkg-config
 CC          ?= cc
+# CFLAGS and LDFLAGS are for the user and for package builds (rpm %optflags,
+# dpkg-buildflags). The flags that the code needs are in ALL_CFLAGS.
 CFLAGS      ?= -O2 -g
+LDFLAGS     ?=
 # _DEFAULT_SOURCE: poll, fmemopen, clock_gettime with -std=c99 (glibc)
-CFLAGS      += -std=c99 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE -Wall -Wextra \
+BASE_CFLAGS  = -std=c99 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE -Wall -Wextra \
                -DSML2MARIADB_VERSION='"$(VERSION)"'
-
-UNAME := $(shell uname -s)
-ifeq ($(UNAME),Darwin)
-UUID_LIBS =
-else
-UUID_LIBS = -luuid
-endif
 
 # libsml: system library or a static copy of the release tarball
 LIBSML          ?= system
@@ -41,8 +37,10 @@ LIBSML_SRC       = build/libsml-$(LIBSML_VERSION)
 LIBSML_A         = $(LIBSML_SRC)/sml/lib/libsml.a
 
 ifeq ($(LIBSML),bundled)
+# SML_NO_UUID_LIB: libsml uses rand() and not libuuid for transaction IDs.
+# sml2mariadb only reads, thus it does not need libuuid.
 SML_CFLAGS = -I$(LIBSML_SRC)/sml/include
-SML_LIBS   = $(LIBSML_A) $(UUID_LIBS)
+SML_LIBS   = $(LIBSML_A)
 SML_DEP    = $(LIBSML_A)
 else
 # sml.pc gives -I<includedir>/sml, but the headers use <sml/...>, so add <includedir>.
@@ -55,7 +53,7 @@ endif
 MARIADB_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags libmariadb 2>/dev/null || mariadb_config --cflags)
 MARIADB_LIBS   ?= $(shell $(PKG_CONFIG) --libs libmariadb 2>/dev/null || mariadb_config --libs)
 
-ALL_CFLAGS = $(CFLAGS) $(SML_CFLAGS) $(MARIADB_CFLAGS)
+ALL_CFLAGS = $(BASE_CFLAGS) $(CFLAGS) $(SML_CFLAGS) $(MARIADB_CFLAGS)
 LIBS       = $(SML_LIBS) $(MARIADB_LIBS) -lm
 
 CORE_OBJS = src/obis.o src/config.o src/frame.o src/ring.o src/decode.o
@@ -72,7 +70,7 @@ src/%.o: src/%.c src/*.h $(SML_DEP)
 	$(CC) $(ALL_CFLAGS) -c -o $@ $<
 
 tests/run_tests: $(SML_DEP) $(CORE_OBJS) tests/test_main.c tests/t.h
-	$(CC) $(ALL_CFLAGS) -o $@ tests/test_main.c $(CORE_OBJS) $(SML_LIBS) -lm
+	$(CC) $(ALL_CFLAGS) $(LDFLAGS) -o $@ tests/test_main.c $(CORE_OBJS) $(SML_LIBS) -lm
 
 check: tests/run_tests
 	./tests/run_tests
@@ -80,13 +78,25 @@ check: tests/run_tests
 check-db: sml2mariadb
 	./tests/check_db.sh
 
-$(LIBSML_A):
+LIBSML_TGZ     = build/libsml-$(LIBSML_VERSION).tar.gz
+LIBSML_CFLAGS ?= $(CFLAGS)
+
+# A package build puts the tarball into build/ first: then there is no download.
+$(LIBSML_TGZ):
 	mkdir -p build
-	curl -fsSL -o build/libsml-$(LIBSML_VERSION).tar.gz $(LIBSML_URL)
-	echo "$(LIBSML_SHA256)  build/libsml-$(LIBSML_VERSION).tar.gz" | sha256sum -c - 2>/dev/null || \
-	  echo "$(LIBSML_SHA256)  build/libsml-$(LIBSML_VERSION).tar.gz" | shasum -a 256 -c -
-	tar -C build -xzf build/libsml-$(LIBSML_VERSION).tar.gz
-	$(MAKE) -C $(LIBSML_SRC)/sml lib/libsml.a
+	curl -fsSL -o $@.tmp $(LIBSML_URL)
+	mv $@.tmp $@
+
+# libsml adds its flags with "CFLAGS +=". Thus give CFLAGS in the environment,
+# not on the command line, or the flags of libsml are lost. Make also gives the
+# variables of our command line to a sub-make in MAKEFLAGS: remove MAKEFLAGS.
+$(LIBSML_A): $(LIBSML_TGZ)
+	echo "$(LIBSML_SHA256)  $(LIBSML_TGZ)" | sha256sum -c - 2>/dev/null || \
+	  echo "$(LIBSML_SHA256)  $(LIBSML_TGZ)" | shasum -a 256 -c -
+	rm -rf $(LIBSML_SRC)
+	tar -C build -xzf $(LIBSML_TGZ)
+	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL CFLAGS="$(LIBSML_CFLAGS) -DSML_NO_UUID_LIB" \
+	  make -C $(LIBSML_SRC)/sml lib/libsml.a
 
 install: sml2mariadb
 	install -D -m 0755 sml2mariadb $(DESTDIR)$(SBINDIR)/sml2mariadb
@@ -96,22 +106,22 @@ install: sml2mariadb
 	install -D -m 0644 README.md $(DESTDIR)$(DOCDIR)/README.md
 	install -d -m 0755 $(DESTDIR)$(SYSCONFDIR)/sml2mariadb
 
+# Source tarball of the files in git, with the changes that are not committed.
 dist:
 	mkdir -p build
-	git archive --format=tar.gz --prefix=sml2mariadb-$(VERSION)/ \
-	  -o build/sml2mariadb-$(VERSION).tar.gz HEAD
+	git ls-files -z | tar --null -T - --transform 's,^,sml2mariadb-$(VERSION)/,' \
+	  -czf build/sml2mariadb-$(VERSION).tar.gz
 
 pkg:
-	@. /etc/os-release; case " $$ID $$ID_LIKE " in \
+	@ID=; ID_LIKE=; [ -f /etc/os-release ] && . /etc/os-release; case " $$ID $$ID_LIKE " in \
 	  *" rhel "*|*" fedora "*|*" centos "*|*" ol "*) $(MAKE) rpm ;; \
 	  *" debian "*|*" ubuntu "*|*" raspbian "*) $(MAKE) deb ;; \
 	  *) if [ -d /usr/local/tce.installed ]; then $(MAKE) tcz; \
 	     else echo "unknown OS $$ID, use make rpm, make deb or make tcz"; exit 1; fi ;; \
 	esac
 
-rpm deb tcz:
-	$(MAKE) -C packaging/$@ VERSION=$(VERSION) LIBSML_VERSION=$(LIBSML_VERSION) \
-	  LIBSML_SHA256=$(LIBSML_SHA256)
+rpm deb tcz: dist $(LIBSML_TGZ)
+	$(MAKE) -C packaging/$@ VERSION=$(VERSION) LIBSML_VERSION=$(LIBSML_VERSION)
 
 clean:
 	rm -f sml2mariadb src/*.o tests/run_tests

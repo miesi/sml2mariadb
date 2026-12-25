@@ -75,13 +75,14 @@ static void test_config_ok(void)
 	CHECK_INT(c.flush_interval, 10);
 	CHECK_INT(c.read_timeout, 30);
 	CHECK_INT(c.buffer_max, 100000);
+	CHECK_INT(c.clock_check, 1);
 	CHECK_INT(c.n_channels, 3);
 	CHECK_INT(c.channels[0].channel_id, 5);
 	CHECK_INT(c.channels[0].obis[2], 16);
 	CHECK_INT(c.channels[2].channel_id, 4);
 
 	text = "device=/dev/x\nbaud=2400\ndefaults_group=g\ntable=data_sml_test\n"
-		"flush_interval=1\nread_timeout=5\nbuffer_max=100\n";
+		"flush_interval=1\nread_timeout=5\nbuffer_max=100\nclock_check=none\n";
 	CHECK_INT(parse(text, &c, 0, err), 0);
 	CHECK_INT(c.baud, 2400);
 	CHECK_STR(c.defaults_group, "g");
@@ -89,6 +90,7 @@ static void test_config_ok(void)
 	CHECK_INT(c.flush_interval, 1);
 	CHECK_INT(c.read_timeout, 5);
 	CHECK_INT(c.buffer_max, 100);
+	CHECK_INT(c.clock_check, 0);
 }
 
 static void expect_error(const char *text, int need_db, const char *part)
@@ -120,6 +122,7 @@ static void test_config_errors(void)
 	expect_error("device=/dev/x\nbuffer_max=99\n", 0, "line 2");
 	expect_error("device=/dev/x\ntable=data;drop\n", 0, "line 2");
 	expect_error("device=/dev/x\nno equal sign\n", 0, "line 2");
+	expect_error("device=/dev/x\nclock_check=maybe\n", 0, "line 2");
 }
 
 /* --- obis ------------------------------------------------------------ */

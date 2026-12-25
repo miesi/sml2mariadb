@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+	adduser --system --group --no-create-home --home /nonexistent \
+		--quiet sml2mariadb
+	adduser --quiet sml2mariadb dialout
+	chgrp sml2mariadb /etc/sml2mariadb
+	chmod 0750 /etc/sml2mariadb
+fi
+#DEBHELPER#
+exit 0

@@ -1,0 +1,15 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: sml2mariadb
+Source: https://github.com/miesi/sml2mariadb
+
+Files: *
+Copyright: 2026 Thomas Mieslinger <thomas@mieslinger.de>
+License: GPL-3.0-only
+
+Files: build/libsml-*
+Copyright: 2011-2026 the libsml authors, https://github.com/volkszaehler/libsml
+License: GPL-3.0-only
+
+License: GPL-3.0-only
+ On Debian systems, the full text of the GNU General Public License
+ version 3 is in /usr/share/common-licenses/GPL-3.

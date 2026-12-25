@@ -63,7 +63,7 @@ static void on_frame(unsigned char *payload, size_t len, void *ctx)
 		/* Unique time stamps for each frame, also when the file is read fast. */
 		ts = st->file_start_ms + (long long)st->file_frame++;
 	} else {
-		if (!clock_synced()) {
+		if (st->cfg.clock_check && !clock_synced()) {
 			if (!st->clock_bad)
 				log_msg(LOG_WARN, "system clock is not synchronized, values are not kept");
 			st->clock_bad = 1;
