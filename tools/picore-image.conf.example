@@ -1,0 +1,31 @@
+# Configuration for tools/picore-image.sh (shell variables).
+# Keep the real file out of git: it points to private keys and passwords.
+
+# original piCore image (uncompressed), for example piCore-17.0.1.img
+PICORE_IMG=/path/piCore-17.0.1.img
+# output image and its size (the tce partition grows to the end)
+OUT=/path/sml2mariadb-picore.img
+SIZE=1G
+
+HOST_NAME=volkszaehler
+IP_ADDRESS=192.168.1.46
+NETMASK=255.255.255.0
+GATEWAY=192.168.1.1
+DNS=192.168.1.1
+NTP_SERVER=pool.ntp.org
+
+# user with sudo (no password), SSH key login only
+USER_NAME=meter
+USER_UID=1002
+AUTHORIZED_KEYS=/path/authorized_keys
+# optional: directory with ssh_host_{rsa,ecdsa,ed25519}_key[.pub] of the old system
+HOST_KEYS_DIR=
+
+# sml2mariadb binary for armhf and the directory with <name>.conf and my.cnf
+SML_BIN=/path/sml2mariadb
+SML_CONF_DIR=/path/sml2mariadb-conf
+# udev rules for /dev/usb-ir-* (optional)
+UDEV_RULES=/path/99-ir-heads.rules
+
+# more extensions (with .md5.txt), for example the IR head driver
+EXTRA_TCZ="/path/usb-serial-6.18.37-piCore.tcz"

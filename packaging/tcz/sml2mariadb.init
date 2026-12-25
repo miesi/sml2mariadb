@@ -2,8 +2,17 @@
 # /usr/local/etc/init.d/sml2mariadb start|stop|restart|status
 # Starts one sml2mariadb-run for each /usr/local/etc/sml2mariadb/*.conf.
 # Add this line to /opt/bootlocal.sh: /usr/local/etc/init.d/sml2mariadb start
+#
+# Do not use "killall sml2mariadb": this script has the same name and stops itself.
 DIR=/usr/local/etc/sml2mariadb
 RUN=/var/run
+BIN=/usr/local/sbin/sml2mariadb
+
+# running PIDFILE: 0 if the PID in the file is a live process
+running() {
+	pid=$(cat "$1" 2>/dev/null)
+	[ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
 
 start() {
 	# syslog ring buffer in RAM (256 KB), read it with "logread"
@@ -12,31 +21,37 @@ start() {
 		[ -f "$conf" ] || continue
 		name=$(basename "$conf" .conf)
 		pidfile=$RUN/sml2mariadb-$name.pid
-		if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then
+		if running "$pidfile"; then
 			echo "sml2mariadb $name runs"
 			continue
 		fi
-		/usr/local/sbin/sml2mariadb-run "$name" </dev/null >/dev/null 2>&1 &
+		setsid /usr/local/sbin/sml2mariadb-run "$name" </dev/null >/dev/null 2>&1 &
 		echo $! > "$pidfile"
 		echo "sml2mariadb $name started"
 	done
 }
 
 stop() {
+	# first the supervisors, then sml2mariadb (it does not start again)
 	for pidfile in "$RUN"/sml2mariadb-*.pid; do
 		[ -f "$pidfile" ] || continue
-		kill "$(cat "$pidfile")" 2>/dev/null
+		running "$pidfile" && kill "$(cat "$pidfile")"
 		: > "$pidfile"
 	done
 	# SIGTERM: sml2mariadb writes its buffer to the database, then stops.
-	killall -TERM sml2mariadb 2>/dev/null
-	return 0
+	pkill -TERM -f "^$BIN -c" 2>/dev/null
+	for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+		pgrep -f "^$BIN -c" >/dev/null || return 0
+		sleep 1
+	done
+	echo "sml2mariadb does not stop" >&2
+	return 1
 }
 
 case "$1" in
 start) start ;;
 stop) stop ;;
-restart) stop; sleep 2; start ;;
-status) ps | grep '[s]ml2mariadb' ;;
+restart) stop; start ;;
+status) pgrep -fl "^$BIN -c" || { echo "sml2mariadb does not run"; exit 1; } ;;
 *) echo "usage: $0 start|stop|restart|status"; exit 2 ;;
 esac

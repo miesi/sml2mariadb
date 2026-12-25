@@ -39,8 +39,18 @@ The log goes to the syslog ring buffer in RAM:
 
 ## Status
 
-Not tested on piCore.
+Tested on piCore 17.0.1 on a Raspberry Pi Model B Rev 2 (2026-12-25): boot, two IR heads,
+USB disconnect, reboot. The binary was built on Raspbian 11 with static libsml, MariaDB
+client, OpenSSL and zlib (only glibc is dynamic). `make tcz` on piCore itself is not tested.
 
-The clock check (`clock_check = ntp`) needs an NTP client that sets the kernel status.
-If sml2mariadb writes "system clock is not synchronized" all the time, set `clock_check = none`.
-Then make sure that the clock is correct before the start.
+## Clock
+
+busybox `ntpd` sets the kernel status UNSYNC again and again. Thus `clock_check = ntp`
+does not work on piCore: sml2mariadb does not keep most values. Use `clock_check = none`.
+Then start sml2mariadb only after the first NTP answer, for example in `/opt/bootlocal.sh`:
+
+    until timeout 30 ntpd -q -n -p pool.ntp.org; do sleep 10; done
+    ntpd -p pool.ntp.org
+    /usr/local/etc/init.d/sml2mariadb start
+
+`tools/picore-image.sh` makes an SD card image with these settings.

@@ -3,8 +3,8 @@
 | Directory | Command | Packages | Target | Status |
 |---|---|---|---|---|
 | `rpm/` | `make rpm` | libsml, libsml-devel, libsml-utils, sml2mariadb | Enterprise Linux 8 and 9 | tested on OL 8.10 and OL 9.8 |
-| `deb/` | `make deb` | sml2mariadb | Debian 12 and 13 | see the test logs |
-| `tcz/` | `make tcz` | sml2mariadb.tcz | piCore 17 (armhf) | not tested |
+| `deb/` | `make deb` | sml2mariadb | Debian 12 and 13 | tested on Debian 12 and 13 |
+| `tcz/` | `make tcz` | sml2mariadb.tcz | piCore 17 (armhf) | in use on a Raspberry Pi Model B, see `tcz/README.md` |
 
 `make pkg` finds the target from `/etc/os-release`.
 
