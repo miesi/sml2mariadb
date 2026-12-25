@@ -97,7 +97,7 @@ EOF
 		-display none -serial file:"$D/console.log" \
 		-daemonize -pidfile "$D/pid"
 	for _ in $(seq 1 60); do
-		if $SSH true 2>/dev/null; then echo "$NAME: ssh on 127.0.0.1:$PORT"; return; fi
+		if $SSH true </dev/null 2>/dev/null; then echo "$NAME: ssh on 127.0.0.1:$PORT"; return; fi
 		sleep 5
 	done
 	echo "$NAME: no ssh after 300 s, see $D/console.log" >&2
