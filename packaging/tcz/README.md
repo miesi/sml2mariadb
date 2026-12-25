@@ -1,7 +1,7 @@
 # sml2mariadb on piCore (Tiny Core Linux)
 
-piCore runs from RAM. Thus the SD card gets almost no writes.
-Changes in RAM are lost at a reboot, except the files in `/opt/.filetool.lst`.
+piCore operates from RAM. Thus the SD card gets almost no writes.
+A reboot removes all changes in RAM. Only the files in `/opt/.filetool.lst` stay (`filetool.sh -b`).
 
 ## Build the extension (on piCore)
 
