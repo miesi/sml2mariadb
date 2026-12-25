@@ -6,7 +6,8 @@
 
 struct reading {
 	unsigned char obis[OBIS_LEN];
-	int channel_id;
+	int channel_id;   /* -1: no database channel */
+	int ch;           /* index in config.channels */
 	double value;
 };
 

@@ -25,7 +25,7 @@ The table, the consolidation (`energy_5m`) and the Grafana dashboard stay the sa
 | Step | Output | Status |
 |---|---|---|
 | 1 | MariaDB table `data` (volkszaehler schema) | this specification |
-| 2 | Carbon plaintext protocol (go-carbon) | design in this specification, not implemented |
+| 2 | Carbon plaintext protocol (go-carbon) | this specification |
 | 3 | HTTP `/metrics` for Prometheus | subsequent work |
 
 ### Targets
@@ -68,7 +68,7 @@ A line that starts with `#` is a comment. Empty lines are permitted.
 |---|---|---|
 | `device` | (mandatory) | serial device, for example `/dev/usb-ir-house` |
 | `baud` | `9600` | serial speed. Permitted values: 2400, 4800, 9600, 19200, 38400, 57600, 115200 |
-| `defaults_file` | (mandatory, not in dry run) | MariaDB option file with host, port, user, password and database |
+| `defaults_file` | (empty = no database) | MariaDB option file with host, port, user, password and database. See "Outputs" in step 2 |
 | `defaults_group` | `sml2mariadb` | group in the option file |
 | `table` | `data` | target table. Permitted characters: `A-Z a-z 0-9 _` |
 | `channel` | (one or more) | `<OBIS> <channel_id>`, for example `1-0:16.7.0 5` |
@@ -143,7 +143,14 @@ The program does not change the sign. Example: the PV meter sends a negative 16.
 - If `clock_check = ntp` and the system clock is not synchronized (`ntp_adjtime()` gives `TIME_ERROR`), then the program does not keep the values.
   It writes one `WARN` message when this starts and one `INFO` message when this stops.
 
+- The program never keeps a value with a time stamp before the build time of the program
+  (`SML2MARIADB_BUILD_EPOCH`, from `SOURCE_DATE_EPOCH` or the time of `make`).
+  This check is always on, also with `clock_check = none`, but not with `-f`.
+  It writes one `WARN` message when this starts and one `INFO` message when this stops.
+
 Reason: a Raspberry Pi has no real-time clock. After a power failure, the time is wrong until NTP is synchronized.
+Without NTP, the clock starts at 1970-01-01. The build time check stops these time stamps also when the
+NTP client does not set the kernel status (busybox ntpd).
 
 ### Buffer
 
@@ -192,7 +199,7 @@ On SIGTERM or SIGINT, the program does a last flush (maximum 10 seconds) and sto
 `UPDATE` and `SELECT (value)` are necessary for `ON DUPLICATE KEY UPDATE value = VALUES(value)`.
 Without `SELECT (value)`, MariaDB refuses the prepared statement.
 
-## Step 2: Carbon (design, not implemented)
+## Step 2: Carbon
 
 The program can also send each value to a Carbon receiver (for example go-carbon) with the plaintext protocol.
 
@@ -208,8 +215,16 @@ The program can also send each value to a Carbon receiver (for example go-carbon
 The `channel` line gets an optional third field, the name:
 
     channel = 1-0:16.7.0 5 power_w
+    channel = 1-0:2.8.1 - production_wh
 
-Permitted characters in the name: `A-Z a-z 0-9 _`.
+Permitted characters in the name: `A-Z a-z 0-9 _`, maximum 31 characters.
+The `channel_id` `-` means: do not write this value to the database.
+
+### Outputs
+
+- The program needs at least one output: `defaults_file` (database) or `carbon_host` (Carbon).
+  Without an output, the program stops with exit code 2. The dry run (`-n`) needs no output.
+- With `carbon_host`, `carbon_prefix` is mandatory. Permitted characters: `A-Z a-z 0-9 _ . -`.
 
 ### Metric path
 
@@ -221,9 +236,13 @@ Permitted characters in the name: `A-Z a-z 0-9 _`.
 
 ### Send
 
-- One line for each value: `<path> <value> <time stamp in seconds>`.
+- One line for each value: `<path> <value> <time stamp in seconds>`. The value has the format `%.15g`.
+- Each `flush_interval` seconds the program sends a maximum of 1000 lines in one block, until the buffer is empty.
+- The connection stays open. Connect, send and receive have a timeout of 10 seconds.
 - The program sends from a second ring buffer, independent of the database. A failure of one output has no effect on the other output.
 - If the connection fails, then the program tries again with the same backoff as for the database.
+- Carbon has no acknowledgement. Values in the TCP send buffer can be lost when the receiver stops.
+  Values that the program sends again after an error can arrive two times. Carbon keeps the last value.
 
 ## Tests
 
@@ -241,6 +260,12 @@ Permitted characters in the name: `A-Z a-z 0-9 _`.
 10. Decoder: the first frame of the house meter gives 16.7.0, 1.8.0 and 2.8.0 with the correct values and scaler.
 11. Decoder: OBIS identifiers that are not configured give no values.
 12. Buffer: push and pop in the correct sequence. A full buffer removes the oldest value and counts it.
+13. Time check: a time stamp before the build time is not plausible. The build time and later are plausible.
+14. Configuration: the third field of `channel` gives the name. `-` as `channel_id` gives no database channel.
+    These give an error: a bad name, `carbon_host` without `carbon_prefix`, a bad `carbon_names`, no output.
+15. Carbon path: `name` mode with and without a name, and `obis` mode, give the paths in the table above.
+16. Carbon send: a local TCP server receives the correct lines. The buffer is empty after the send.
+17. Carbon send: no server on the port gives an error. The values stay in the buffer.
 
 ### Integration test (`make check-db`, with database)
 

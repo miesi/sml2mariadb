@@ -4,6 +4,11 @@
 #
 # libsml and the MariaDB client are linked statically (libmariadbclient.a of mariadb-dev):
 # the shared libmariadb of piCore is in mariadb-client.tcz, which needs perl5.tcz.
+# libmariadbclient.a of piCore 17 needs OpenSSL 1.1, but libssl.a is OpenSSL 3.
+# Thus OpenSSL 1.1 is shared (openssl-1.1.1.tcz) and zlib is static.
+# Use GNU binutils: /usr/local/bin must be before /usr/bin (busybox ar cannot make
+# archives). A login shell on piCore has this order, "ssh host make ..." does not.
+export PATH := /usr/local/bin:$(PATH)
 VERSION        ?= 0.1.0
 LIBSML_VERSION ?= 1.1.5
 TOP             = $(abspath ../..)
@@ -12,7 +17,8 @@ SRC             = $(OUT)/sml2mariadb-$(VERSION)
 STAGE           = $(OUT)/stage
 MYSQL_DIR      ?= /usr/local/mysql
 MARIADB_CFLAGS ?= -I$(MYSQL_DIR)/include/mysql
-MARIADB_LIBS   ?= $(MYSQL_DIR)/lib/libmariadbclient.a -lssl -lcrypto -lz -lpthread -ldl
+MARIADB_LIBS   ?= $(MYSQL_DIR)/lib/libmariadbclient.a /usr/local/lib/libssl.so.1.1 \
+                  /usr/local/lib/libcrypto.so.1.1 /usr/lib/libz.a -lpthread -ldl -lm
 # runtime dependencies of the static MariaDB client
 TCZ_DEPS       ?= openssl-1.1.1.tcz
 MAKE_ARGS       = LIBSML=bundled MARIADB_CFLAGS="$(MARIADB_CFLAGS)" MARIADB_LIBS="$(MARIADB_LIBS)"

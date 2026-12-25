@@ -40,8 +40,8 @@ The log goes to the syslog ring buffer in RAM:
 ## Status
 
 Tested on piCore 17.0.1 on a Raspberry Pi Model B Rev 2 (2026-12-25): boot, two IR heads,
-USB disconnect, reboot. The binary was built on Raspbian 11 with static libsml, MariaDB
-client, OpenSSL and zlib (only glibc is dynamic). `make tcz` on piCore itself is not tested.
+USB disconnect, reboot, `make tcz` on the Pi (gcc 15.2, ARMv6, 163 unit test checks).
+The extension needs `openssl-1.1.1.tcz` (the MariaDB client of piCore 17 uses OpenSSL 1.1).
 
 ## Clock
 

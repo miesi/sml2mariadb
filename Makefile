@@ -24,9 +24,12 @@ CC          ?= cc
 # dpkg-buildflags). The flags that the code needs are in ALL_CFLAGS.
 CFLAGS      ?= -O2 -g
 LDFLAGS     ?=
+# Build time: no value with an earlier time stamp is kept (docs/spec.md, "Time stamp").
+# SOURCE_DATE_EPOCH (reproducible builds) has priority.
+BUILD_EPOCH := $(or $(SOURCE_DATE_EPOCH),$(shell date +%s))
 # _DEFAULT_SOURCE: poll, fmemopen, clock_gettime with -std=c99 (glibc)
 BASE_CFLAGS  = -std=c99 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE -Wall -Wextra \
-               -DSML2MARIADB_VERSION='"$(VERSION)"'
+               -DSML2MARIADB_VERSION='"$(VERSION)"' -DSML2MARIADB_BUILD_EPOCH=$(BUILD_EPOCH)LL
 
 # libsml: system library or a static copy of the release tarball
 LIBSML          ?= system
@@ -56,8 +59,8 @@ MARIADB_LIBS   ?= $(shell $(PKG_CONFIG) --libs libmariadb 2>/dev/null || mariadb
 ALL_CFLAGS = $(BASE_CFLAGS) $(CFLAGS) $(SML_CFLAGS) $(MARIADB_CFLAGS)
 LIBS       = $(SML_LIBS) $(MARIADB_LIBS) -lm
 
-CORE_OBJS = src/obis.o src/config.o src/frame.o src/ring.o src/decode.o
-OBJS      = $(CORE_OBJS) src/db.o src/serial.o src/log.o src/main.o
+CORE_OBJS = src/obis.o src/config.o src/frame.o src/ring.o src/decode.o src/carbon.o src/log.o
+OBJS      = $(CORE_OBJS) src/db.o src/serial.o src/main.o
 
 .PHONY: all check check-db install clean distclean pkg rpm deb tcz dist
 

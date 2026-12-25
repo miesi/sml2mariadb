@@ -7,6 +7,7 @@ struct sample {
 	long long ts_ms;
 	int channel_id;
 	double value;
+	int ch;        /* index in config.channels (Carbon path) */
 };
 
 struct ring {

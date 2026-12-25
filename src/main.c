@@ -11,6 +11,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "carbon.h"
 #include "config.h"
 #include "db.h"
 #include "decode.h"
@@ -18,6 +19,7 @@
 #include "log.h"
 #include "ring.h"
 #include "serial.h"
+#include "timecheck.h"
 
 #define REOPEN_MS 5000
 #define STOP_FLUSH_MS 10000
@@ -33,13 +35,18 @@ static void on_signal(int sig)
 
 struct state {
 	struct config cfg;
-	struct ring ring;
+	struct ring ring;          /* values for the database */
+	struct ring cring;         /* values for Carbon */
+	int use_db;
+	int use_carbon;
+	unsigned long cdropped_logged;
 	struct frame_parser parser;
 	int dry_run;
 	int from_file;
 	long long file_start_ms;   /* -f: time stamp of frame 0 */
 	unsigned long file_frame;
 	int clock_bad;             /* 1 while the clock is not synchronized */
+	int time_bad;              /* 1 while the clock is before the build time */
 	unsigned long not_kept;    /* values not kept because of the clock */
 	int lost;                  /* 1 after the device was lost, until a good frame */
 	long long last_good_ms;    /* monotonic time of the last correct frame */
@@ -77,6 +84,16 @@ static void on_frame(unsigned char *payload, size_t len, void *ctx)
 			st->not_kept = 0;
 		}
 		ts = now_realtime_ms();
+		if (!time_plausible(ts, SML2MARIADB_BUILD_EPOCH)) {
+			if (!st->time_bad)
+				log_msg(LOG_WARN, "system clock is before the build time, values are not kept");
+			st->time_bad = 1;
+			return;
+		}
+		if (st->time_bad) {
+			log_msg(LOG_INFO, "system clock is after the build time again");
+			st->time_bad = 0;
+		}
 	}
 
 	n = decode_payload(payload, len, &st->cfg, r, READINGS_MAX);
@@ -91,6 +108,7 @@ static void on_frame(unsigned char *payload, size_t len, void *ctx)
 		s.ts_ms = ts;
 		s.channel_id = r[i].channel_id;
 		s.value = r[i].value;
+		s.ch = r[i].ch;
 		if (st->dry_run || log_verbose) {
 			char obis[OBIS_STR_MAX];
 
@@ -100,8 +118,10 @@ static void on_frame(unsigned char *payload, size_t len, void *ctx)
 			else
 				log_msg(LOG_DEBUG, "%lld %d %s %.4f", ts, s.channel_id, obis, s.value);
 		}
-		if (!st->dry_run)
+		if (st->use_db && s.channel_id > 0)
 			ring_push(&st->ring, &s);
+		if (st->use_carbon)
+			ring_push(&st->cring, &s);
 	}
 	if (st->dry_run)
 		fflush(stdout);
@@ -135,9 +155,14 @@ static void usage(const char *prog)
 static void log_dropped(struct state *st)
 {
 	if (st->ring.dropped != st->dropped_logged) {
-		log_msg(LOG_WARN, "buffer full, %lu values lost",
+		log_msg(LOG_WARN, "database buffer full, %lu values lost",
 			st->ring.dropped - st->dropped_logged);
 		st->dropped_logged = st->ring.dropped;
+	}
+	if (st->cring.dropped != st->cdropped_logged) {
+		log_msg(LOG_WARN, "carbon buffer full, %lu values lost",
+			st->cring.dropped - st->cdropped_logged);
+		st->cdropped_logged = st->cring.dropped;
 	}
 }
 
@@ -145,6 +170,7 @@ int main(int argc, char *argv[])
 {
 	static struct state st;
 	struct db db;
+	struct carbon cb;
 	struct sigaction sa;
 	const char *cfg_path = NULL, *input = NULL;
 	char err[512];
@@ -181,7 +207,10 @@ int main(int argc, char *argv[])
 	}
 	if (st.cfg.n_channels == 0)
 		log_msg(LOG_WARN, "%s: no channel, no values are kept", cfg_path);
-	if (ring_init(&st.ring, (size_t)st.cfg.buffer_max) != 0) {
+	st.use_db = !st.dry_run && st.cfg.defaults_file[0] != '\0';
+	st.use_carbon = !st.dry_run && st.cfg.carbon_host[0] != '\0';
+	if (ring_init(&st.ring, st.use_db ? (size_t)st.cfg.buffer_max : 1) != 0 ||
+	    ring_init(&st.cring, st.use_carbon ? (size_t)st.cfg.buffer_max : 1) != 0) {
 		log_msg(LOG_ERROR, "no memory for %ld values", st.cfg.buffer_max);
 		return 1;
 	}
@@ -193,9 +222,12 @@ int main(int argc, char *argv[])
 	signal(SIGPIPE, SIG_IGN);
 
 	db_init(&db, &st.cfg);
+	carbon_init(&cb, &st.cfg);
 	frame_init(&st.parser);
-	log_msg(LOG_INFO, "sml2mariadb %s: device %s, %d channels, table %s%s",
-		SML2MARIADB_VERSION, st.cfg.device, st.cfg.n_channels, st.cfg.table,
+	log_msg(LOG_INFO, "sml2mariadb %s: device %s, %d channels%s%s%s%s%s",
+		SML2MARIADB_VERSION, st.cfg.device, st.cfg.n_channels,
+		st.use_db ? ", table " : "", st.use_db ? st.cfg.table : "",
+		st.use_carbon ? ", carbon " : "", st.use_carbon ? st.cfg.carbon_host : "",
 		st.dry_run ? ", dry run" : "");
 
 	now = now_monotonic_ms();
@@ -296,8 +328,10 @@ int main(int argc, char *argv[])
 		}
 		if (now >= next_flush) {
 			log_dropped(&st);
-			if (!st.dry_run && db_flush(&db, &st.ring, now) > 0)
+			if (st.use_db && db_flush(&db, &st.ring, now) > 0)
 				log_msg(LOG_DEBUG, "database: buffer written");
+			if (st.use_carbon && carbon_flush(&cb, &st.cring, now) > 0)
+				log_msg(LOG_DEBUG, "carbon: buffer sent");
 			next_flush = now + (long long)st.cfg.flush_interval * 1000;
 		}
 	}
@@ -308,18 +342,29 @@ int main(int argc, char *argv[])
 		long long end = now_monotonic_ms() + STOP_FLUSH_MS;
 
 		db.next_try_ms = 0;
+		cb.next_try_ms = 0;
 		log_dropped(&st);
-		while (st.ring.len > 0 && now_monotonic_ms() < end) {
+		while (st.use_db && st.ring.len > 0 && now_monotonic_ms() < end) {
 			if (db_flush(&db, &st.ring, now_monotonic_ms()) < 0)
+				break;
+		}
+		while (st.use_carbon && st.cring.len > 0 && now_monotonic_ms() < end) {
+			if (carbon_flush(&cb, &st.cring, now_monotonic_ms()) < 0)
 				break;
 		}
 		if (st.ring.len > 0) {
 			log_msg(LOG_ERROR, "stop: %lu values not written", (unsigned long)st.ring.len);
 			rc = 1;
 		}
+		if (st.cring.len > 0) {
+			log_msg(LOG_ERROR, "stop: %lu values not sent to carbon", (unsigned long)st.cring.len);
+			rc = 1;
+		}
 	}
 	db_close(&db);
+	carbon_close(&cb);
 	ring_free(&st.ring);
+	ring_free(&st.cring);
 	log_msg(LOG_INFO, "stop: %lu frames, %lu CRC errors, %lu too long, %lu bad escape",
 		st.parser.frames, st.parser.crc_errors, st.parser.too_long, st.parser.bad_escape);
 	return rc;

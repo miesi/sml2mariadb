@@ -14,6 +14,8 @@ void config_defaults(struct config *c)
 	c->read_timeout = 30;
 	c->buffer_max = 100000;
 	c->clock_check = 1;
+	c->carbon_port = 2003;
+	c->carbon_names = 1;
 }
 
 static char *trim(char *s)
@@ -52,14 +54,20 @@ static int copy_str(char *dst, size_t len, const char *src)
 	return 0;
 }
 
-static int valid_table(const char *s)
+/* Return 1 if s is not empty and has only A-Z a-z 0-9 _ and the characters in extra. */
+static int valid_chars(const char *s, const char *extra)
 {
 	if (*s == '\0')
 		return 0;
 	for (; *s; s++)
-		if (!isalnum((unsigned char)*s) && *s != '_')
+		if (!isalnum((unsigned char)*s) && *s != '_' && !strchr(extra, *s))
 			return 0;
 	return 1;
+}
+
+static int valid_table(const char *s)
+{
+	return valid_chars(s, "");
 }
 
 static int valid_baud(long b)
@@ -75,29 +83,48 @@ static int valid_baud(long b)
 
 static int parse_channel(struct config *c, char *val, const char **why)
 {
-	char *obis = val, *id;
+	char *field[4] = { NULL, NULL, NULL, NULL };
 	struct channel ch;
+	char *p = val;
 	long v;
-	int i;
+	int i, n = 0;
 
-	id = val;
-	while (*id && !isspace((unsigned char)*id))
-		id++;
-	if (*id == '\0') {
-		*why = "use \"channel = <OBIS> <channel_id>\"";
+	/* split into a maximum of 3 fields: OBIS, channel_id, name */
+	while (*p && n < 4) {
+		while (isspace((unsigned char)*p))
+			p++;
+		if (*p == '\0')
+			break;
+		field[n++] = p;
+		while (*p && !isspace((unsigned char)*p))
+			p++;
+		if (*p)
+			*p++ = '\0';
+	}
+	if (n < 2 || n > 3) {
+		*why = "use \"channel = <OBIS> <channel_id or -> [name]\"";
 		return -1;
 	}
-	*id++ = '\0';
-	id = trim(id);
-	if (obis_parse(obis, ch.obis) != 0) {
+	memset(&ch, 0, sizeof(ch));
+	if (obis_parse(field[0], ch.obis) != 0) {
 		*why = "bad OBIS identifier, use A-B:C.D.E";
 		return -1;
 	}
-	if (parse_long(id, 1, 2147483647L, &v) != 0) {
+	if (strcmp(field[1], "-") == 0) {
+		ch.channel_id = -1;
+	} else if (parse_long(field[1], 1, 2147483647L, &v) != 0) {
 		*why = "bad channel_id";
 		return -1;
+	} else {
+		ch.channel_id = (int)v;
 	}
-	ch.channel_id = (int)v;
+	if (n == 3) {
+		if (!valid_chars(field[2], "") || strlen(field[2]) >= sizeof(ch.name)) {
+			*why = "bad name, use A-Z a-z 0-9 _ (maximum 31 characters)";
+			return -1;
+		}
+		strcpy(ch.name, field[2]);
+	}
 	for (i = 0; i < c->n_channels; i++)
 		if (obis_equal(c->channels[i].obis, ch.obis)) {
 			*why = "duplicate OBIS identifier";
@@ -111,7 +138,7 @@ static int parse_channel(struct config *c, char *val, const char **why)
 	return 0;
 }
 
-int config_read(FILE *f, struct config *c, int need_db, char *err, size_t errlen)
+int config_read(FILE *f, struct config *c, int need_output, char *err, size_t errlen)
 {
 	char line[1024];
 	int lineno = 0;
@@ -170,6 +197,25 @@ int config_read(FILE *f, struct config *c, int need_db, char *err, size_t errlen
 				why = "buffer_max must be 100-10000000";
 			else
 				c->buffer_max = v;
+		} else if (strcmp(key, "carbon_host") == 0) {
+			if (copy_str(c->carbon_host, sizeof(c->carbon_host), val))
+				why = "bad carbon_host";
+		} else if (strcmp(key, "carbon_port") == 0) {
+			if (parse_long(val, 1, 65535, &v))
+				why = "carbon_port must be 1-65535";
+			else
+				c->carbon_port = (int)v;
+		} else if (strcmp(key, "carbon_prefix") == 0) {
+			if (!valid_chars(val, ".-") ||
+			    copy_str(c->carbon_prefix, sizeof(c->carbon_prefix), val))
+				why = "bad carbon_prefix, use A-Z a-z 0-9 _ . -";
+		} else if (strcmp(key, "carbon_names") == 0) {
+			if (strcmp(val, "name") == 0)
+				c->carbon_names = 1;
+			else if (strcmp(val, "obis") == 0)
+				c->carbon_names = 0;
+			else
+				why = "use name or obis";
 		} else if (strcmp(key, "clock_check") == 0) {
 			if (strcmp(val, "ntp") == 0)
 				c->clock_check = 1;
@@ -189,14 +235,18 @@ int config_read(FILE *f, struct config *c, int need_db, char *err, size_t errlen
 		snprintf(err, errlen, "device is mandatory");
 		return -1;
 	}
-	if (need_db && c->defaults_file[0] == '\0') {
-		snprintf(err, errlen, "defaults_file is mandatory");
+	if (c->carbon_host[0] && c->carbon_prefix[0] == '\0') {
+		snprintf(err, errlen, "carbon_prefix is mandatory with carbon_host");
+		return -1;
+	}
+	if (need_output && c->defaults_file[0] == '\0' && c->carbon_host[0] == '\0') {
+		snprintf(err, errlen, "no output: set defaults_file or carbon_host");
 		return -1;
 	}
 	return 0;
 }
 
-int config_load(const char *path, struct config *c, int need_db, char *err, size_t errlen)
+int config_load(const char *path, struct config *c, int need_output, char *err, size_t errlen)
 {
 	FILE *f = fopen(path, "r");
 	int r;
@@ -205,7 +255,7 @@ int config_load(const char *path, struct config *c, int need_db, char *err, size
 		snprintf(err, errlen, "%s: %s", path, strerror(errno));
 		return -1;
 	}
-	r = config_read(f, c, need_db, err, errlen);
+	r = config_read(f, c, need_output, err, errlen);
 	fclose(f);
 	return r;
 }
@@ -216,6 +266,6 @@ int config_channel(const struct config *c, const unsigned char *obis)
 
 	for (i = 0; i < c->n_channels; i++)
 		if (obis_equal(c->channels[i].obis, obis))
-			return c->channels[i].channel_id;
+			return i;
 	return -1;
 }

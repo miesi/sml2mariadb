@@ -20,7 +20,7 @@ The full specification is in [docs/spec.md](docs/spec.md).
 | Step | Output | Status |
 |---|---|---|
 | 1 | MariaDB table `data` | in use since 2026-12-24 |
-| 2 | Carbon plaintext protocol | subsequent work |
+| 2 | Carbon plaintext protocol | in use since 2026-12-25 |
 | 3 | HTTP `/metrics` for Prometheus | subsequent work |
 
 ## Dependencies
@@ -74,6 +74,20 @@ Start the service:
 
     sudo systemctl enable --now sml2mariadb@house.service
     journalctl -u sml2mariadb@house.service -f
+
+## Carbon
+
+sml2mariadb can also send the values to a Carbon receiver (go-carbon, graphite) with the
+plaintext protocol. Set `carbon_host` and `carbon_prefix`. The third field of a `channel` line
+is the name in the metric path:
+
+    carbon_host = graphite.example.org
+    carbon_prefix = home.meter.house
+    channel = 1-0:16.7.0 5 power_w        # home.meter.house.power_w
+    channel = 1-0:2.8.1 - production_wh   # Carbon only, not to the database
+
+With `carbon_names = obis`, the path is `<prefix>.obis_1_0_16_7_0`.
+Without `defaults_file`, sml2mariadb sends to Carbon only.
 
 ## Find the channel_id
 

@@ -9,6 +9,14 @@
 #include "../src/frame.h"
 #include "../src/ring.h"
 #include "../src/decode.h"
+#include "../src/timecheck.h"
+#include "../src/carbon.h"
+#include <signal.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <sml/sml_crc16.h>
 
 int t_run;
@@ -109,7 +117,7 @@ static void expect_error(const char *text, int need_db, const char *part)
 static void test_config_errors(void)
 {
 	expect_error("baud=9600\n", 0, "device");
-	expect_error("device=/dev/x\n", 1, "defaults_file");
+	expect_error("device=/dev/x\n", 1, "output");
 	expect_error("device=/dev/x\nchannel=1-0:16.7 5\n", 0, "line 2");
 	expect_error("device=/dev/x\nchannel=1-0:16.7.0 abc\n", 0, "line 2");
 	expect_error("device=/dev/x\nchannel=1-0:16.7.0 0\n", 0, "line 2");
@@ -362,7 +370,7 @@ static void test_decode(void)
 static void test_ring(void)
 {
 	struct ring r;
-	struct sample s = { 0, 1, 0.0 };
+	struct sample s = { 0, 1, 0.0, 0 };
 	int i;
 
 	CHECK_INT(ring_init(&r, 3), 0);
@@ -393,6 +401,175 @@ static void test_ring(void)
 	ring_free(&r);
 }
 
+/* --- time check (test 13) ------------------------------------------- */
+
+static void test_timecheck(void)
+{
+	long long build = 1798156800LL;   /* 2026-12-25 00:00 UTC */
+
+	CHECK(!time_plausible(0, build));
+	CHECK(!time_plausible(46000, build));             /* 1970, after boot without NTP */
+	CHECK(!time_plausible(build * 1000 - 1, build));
+	CHECK(time_plausible(build * 1000, build));
+	CHECK(time_plausible(build * 1000 + 86400000LL, build));
+	CHECK(SML2MARIADB_BUILD_EPOCH > 1798156800LL - 86400 * 365);
+}
+
+/* --- config for carbon (test 14) ------------------------------------ */
+
+static void test_config_carbon(void)
+{
+	struct config c;
+	char err[256] = "";
+	const char *text =
+		"device = /dev/x\n"
+		"carbon_host = 127.0.0.1\n"
+		"carbon_prefix = home.meter.house\n"
+		"channel = 1-0:16.7.0 5 power_w\n"
+		"channel = 1-0:2.8.1 - production_wh\n"
+		"channel = 1-0:1.8.0 3\n";
+
+	CHECK_INT(parse(text, &c, 1, err), 0);
+	CHECK_STR(err, "");
+	CHECK_STR(c.carbon_host, "127.0.0.1");
+	CHECK_INT(c.carbon_port, 2003);
+	CHECK_STR(c.carbon_prefix, "home.meter.house");
+	CHECK_INT(c.carbon_names, 1);
+	CHECK_INT(c.channels[0].channel_id, 5);
+	CHECK_STR(c.channels[0].name, "power_w");
+	CHECK_INT(c.channels[1].channel_id, -1);
+	CHECK_STR(c.channels[1].name, "production_wh");
+	CHECK_INT(c.channels[2].channel_id, 3);
+	CHECK_STR(c.channels[2].name, "");
+
+	expect_error("device=/dev/x\ncarbon_host=h\ncarbon_prefix=a.b\nchannel=1-0:16.7.0 5 bad-name\n", 1, "line 4");
+	expect_error("device=/dev/x\ncarbon_host=h\n", 1, "carbon_prefix");
+	expect_error("device=/dev/x\ncarbon_host=h\ncarbon_prefix=a b\n", 1, "line 3");
+	expect_error("device=/dev/x\ncarbon_host=h\ncarbon_prefix=a\ncarbon_names=x\n", 1, "line 4");
+	expect_error("device=/dev/x\ncarbon_host=h\ncarbon_prefix=a\ncarbon_port=0\n", 1, "line 4");
+	/* carbon only: no defaults_file is correct */
+	CHECK_INT(parse("device=/dev/x\ncarbon_host=h\ncarbon_prefix=a\n", &c, 1, err), 0);
+}
+
+/* --- carbon path and send (tests 15, 16, 17) ------------------------- */
+
+static void carbon_cfg(struct config *c)
+{
+	config_defaults(c);
+	snprintf(c->device, sizeof(c->device), "/dev/x");
+	snprintf(c->carbon_host, sizeof(c->carbon_host), "127.0.0.1");
+	snprintf(c->carbon_prefix, sizeof(c->carbon_prefix), "home.meter.house");
+	obis_parse("1-0:16.7.0", c->channels[0].obis);
+	c->channels[0].channel_id = 5;
+	snprintf(c->channels[0].name, sizeof(c->channels[0].name), "power_w");
+	obis_parse("1-0:1.8.0", c->channels[1].obis);
+	c->channels[1].channel_id = 3;
+	c->n_channels = 2;
+}
+
+static void test_carbon_path(void)
+{
+	struct config c;
+	char buf[256];
+	struct sample s = { 1798156800123LL, 5, 664.9, 0 };
+
+	carbon_cfg(&c);
+	carbon_path(&c, 0, buf, sizeof(buf));
+	CHECK_STR(buf, "home.meter.house.power_w");
+	carbon_path(&c, 1, buf, sizeof(buf));
+	CHECK_STR(buf, "home.meter.house.obis_1_0_1_8_0");
+	c.carbon_names = 0;
+	carbon_path(&c, 0, buf, sizeof(buf));
+	CHECK_STR(buf, "home.meter.house.obis_1_0_16_7_0");
+	c.carbon_names = 1;
+	carbon_line(&c, &s, buf, sizeof(buf));
+	CHECK_STR(buf, "home.meter.house.power_w 664.9 1798156800\n");
+	s.ch = 1;
+	s.value = 64196968.3;
+	carbon_line(&c, &s, buf, sizeof(buf));
+	CHECK_STR(buf, "home.meter.house.obis_1_0_1_8_0 64196968.3 1798156800\n");
+}
+
+/* Listen on 127.0.0.1 with a free port. Return the socket, write the port. */
+static int listen_local(int *port)
+{
+	struct sockaddr_in a;
+	socklen_t len = sizeof(a);
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+
+	memset(&a, 0, sizeof(a));
+	a.sin_family = AF_INET;
+	a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	bind(fd, (struct sockaddr *)&a, sizeof(a));
+	listen(fd, 1);
+	getsockname(fd, (struct sockaddr *)&a, &len);
+	*port = ntohs(a.sin_port);
+	return fd;
+}
+
+static void test_carbon_send(void)
+{
+	struct config c;
+	struct carbon cb;
+	struct ring r;
+	struct sample s = { 1798156800000LL, 5, 664.9, 0 };
+	char got[4096];
+	int lfd, port, p[2], i;
+	ssize_t n, total = 0;
+	pid_t child;
+
+	signal(SIGPIPE, SIG_IGN);
+	carbon_cfg(&c);
+	ring_init(&r, 100);
+	for (i = 0; i < 3; i++) {
+		s.ts_ms += 1000;
+		ring_push(&r, &s);
+	}
+
+	/* test 16: a local server receives the lines */
+	lfd = listen_local(&port);
+	c.carbon_port = port;
+	if (pipe(p) != 0)
+		return;
+	child = fork();
+	if (child == 0) {
+		int cfd = accept(lfd, NULL, NULL);
+		char b[4096];
+		ssize_t k;
+
+		close(p[0]);
+		while ((k = read(cfd, b, sizeof(b))) > 0)
+			if (write(p[1], b, (size_t)k) != k)
+				break;
+		_exit(0);
+	}
+	close(p[1]);
+	carbon_init(&cb, &c);
+	CHECK_INT(carbon_flush(&cb, &r, 0), 3);
+	CHECK_INT(r.len, 0);
+	carbon_close(&cb);
+	while ((n = read(p[0], got + total, sizeof(got) - 1 - (size_t)total)) > 0)
+		total += n;
+	got[total] = '\0';
+	waitpid(child, NULL, 0);
+	close(p[0]);
+	CHECK_STR(got,
+		"home.meter.house.power_w 664.9 1798156801\n"
+		"home.meter.house.power_w 664.9 1798156802\n"
+		"home.meter.house.power_w 664.9 1798156803\n");
+
+	/* test 17: no server on the port, the values stay in the buffer */
+	close(lfd);
+	ring_push(&r, &s);
+	carbon_init(&cb, &c);
+	CHECK_INT(carbon_flush(&cb, &r, 0), -1);
+	CHECK_INT(r.len, 1);
+	/* next try only after the backoff */
+	CHECK_INT(carbon_flush(&cb, &r, 1), 0);
+	carbon_close(&cb);
+	ring_free(&r);
+}
+
 int main(void)
 {
 	test_config_ok();
@@ -403,6 +580,10 @@ int main(void)
 	test_frame_escape();
 	test_decode();
 	test_ring();
+	test_timecheck();
+	test_config_carbon();
+	test_carbon_path();
+	test_carbon_send();
 	printf("%d checks, %d failed\n", t_run, t_fail);
 	return t_fail ? 1 : 0;
 }

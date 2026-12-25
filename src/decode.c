@@ -37,7 +37,8 @@ int decode_payload(unsigned char *payload, size_t len, const struct config *c,
 			if (id < 0)
 				continue;
 			scaler = e->scaler ? *e->scaler : 0;
-			out[n].channel_id = id;
+			out[n].ch = id;
+			out[n].channel_id = c->channels[id].channel_id;
 			/* Divide for a negative scaler: 6649 / 10 gives the double 664.9,
 			 * but 6649 * 0.1 gives 664.9000000000001. */
 			if (scaler < 0)
